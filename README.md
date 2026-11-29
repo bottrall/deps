@@ -23,6 +23,7 @@ Renovate (every 2h, new PRs Monday mornings, auto-merge on)
 | `scripts/` | `attempt.sh` and `publish.sh` (the two halves of a fix), `merge.sh`, and `onboard.sh` for adding a repo |
 | `prompts/fix.md` | What the agent is asked to do |
 | `riffer/models.json` | Haiku 5.5 prices, so each run's cost shows up in the PR comment |
+| `riffer/rig.rb` | Installed as `~/.riffer/rig.rb` for the agent: sends each request with the current federated Anthropic token |
 
 A fix runs as two jobs on separate machines, because it executes freshly updated dependencies, any of which could be malicious. `attempt` runs them (setup, the rbs update, `bin/generate`, the agent) with only read-only GitHub credentials and a short-lived Anthropic token, and hands over a patch. `publish` holds the App's write token but runs none of the repo's code: it refuses patches that touch `.github/`, add symlinks or submodules, or rename files, then commits and pushes.
 
@@ -74,7 +75,7 @@ This repo is public so its Actions minutes are free. Renovate's logs here name t
 
 ## Anthropic credentials
 
-The agent authenticates with [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions): each run exchanges the job's GitHub identity token for an Anthropic token that lasts minutes, so there is no API key to store or leak, and one federation rule covers every repo. The fix workflow's `anthropic-*` inputs default to that rule's IDs; they aren't secret, because the rule only accepts tokens from this repo's fix workflow on `main`.
+The agent authenticates with [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions): each run exchanges the job's GitHub identity token for an Anthropic token that lasts minutes, so there is no API key to store or leak, and one federation rule covers every repo. riffer reads only a static key, and a token lasts at most twice the identity token's remaining life (about 10 minutes), so `attempt.sh` does the exchange itself and repeats it with a fresh identity token whenever half the current token's life has gone; `riffer/rig.rb` gives riffer a client that reads the current token from a file on every request. The fix workflow's `anthropic-*` inputs default to that rule's IDs; they aren't secret, because the rule only accepts tokens from this repo's fix workflow on `main`.
 
 In the Claude Console, the `GitHub automation` workspace (with a monthly spend limit) holds everything GitHub-driven, `bottrall-bot` is the service account all bot jobs act as, and each job gets its own rule under **Workload identity**. This job's rule, `deps-fixer`:
 

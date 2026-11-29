@@ -22,30 +22,70 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 work=$(mktemp -d)
 agent_env=(env -u ACTIONS_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL)
 
-refresh_identity_token() {
-  local token
-  token=$(curl -fsS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-    "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://api.anthropic.com" | jq -r '.value // empty') || return 1
-  [[ -n $token ]] || return 1
-  printf '%s' "$token" >"${ANTHROPIC_IDENTITY_TOKEN_FILE}.next" && mv "${ANTHROPIC_IDENTITY_TOKEN_FILE}.next" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+github_identity_token() {
+  curl -fsS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+    "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://api.anthropic.com" | jq -r '.value // empty'
 }
 
 # The claims the federation rule matches on, for comparing against it when an
-# exchange is refused. Only the decoded payload: the token itself is a
-# credential.
+# exchange is refused. Reads the identity token on stdin and prints only the
+# decoded payload: the token itself is a credential.
 summarize_identity_claims() {
   local claims
   claims=$(jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson
-    | {sub, aud, repository_owner, ref, event_name, job_workflow_ref}' "$ANTHROPIC_IDENTITY_TOKEN_FILE") || return 0
+    | {sub, aud, repository_owner, ref, event_name, job_workflow_ref}') || return 0
   summary "Identity token claims:"$'\n\n```json\n'"${claims}"$'\n```'
-  printf 'Identity token claims: %s\n' "$(jq -c . <<<"$claims")"
+  printf 'Identity token claims: %s\n' "$(jq -c . <<<"$claims")" >&2
 }
 
-# GitHub's identity tokens live ~5 minutes and each can be exchanged only once,
-# and the SDK re-reads the file on every refresh, so it's rewritten every 2
-# minutes for as long as the agent runs.
+# Reads the identity token on stdin and prints the RFC 7523 exchange request.
+# Unset IDs are left out: the workspace is needed only when the rule covers
+# more than one, and the service account only has to match the rule's.
+token_request() {
+  jq -Rc '{
+    grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    assertion: .,
+    federation_rule_id: env.ANTHROPIC_FEDERATION_RULE_ID,
+    organization_id: env.ANTHROPIC_ORGANIZATION_ID,
+    service_account_id: env.ANTHROPIC_SERVICE_ACCOUNT_ID,
+    workspace_id: env.ANTHROPIC_WORKSPACE_ID
+  } | with_entries(select(.value != null and .value != ""))'
+}
+
+# Exchanges a fresh GitHub identity token for an Anthropic access token,
+# writes it to ANTHROPIC_TOKEN_FILE, and prints its lifetime in seconds.
+# Each identity token can be exchanged only once, so every exchange mints one.
+# With --summarize, the identity token's claims go in the step summary first.
+exchange_anthropic_token() {
+  local identity response
+  identity=$(github_identity_token) && [[ -n $identity ]] || return 1
+  if [[ ${1:-} == --summarize ]]; then
+    summarize_identity_claims <<<"$identity"
+  fi
+  response=$(token_request <<<"$identity" |
+    curl -fsS https://api.anthropic.com/v1/oauth/token -H 'content-type: application/json' --data-binary @-) || return 1
+  jq -j '.access_token // empty' <<<"$response" >"${ANTHROPIC_TOKEN_FILE}.next"
+  [[ -s ${ANTHROPIC_TOKEN_FILE}.next ]] || return 1
+  mv "${ANTHROPIC_TOKEN_FILE}.next" "$ANTHROPIC_TOKEN_FILE"
+  jq -r '(.expires_in // 60) | floor' <<<"$response" 2>/dev/null || echo 60
+}
+
+# Re-exchanges when half the current token's life has gone, or after 30
+# seconds when an exchange fails, leaving the previous token in place.
+refresh_anthropic_token() {
+  local lifetime=$1
+  while sleep $((lifetime / 2 > 30 ? lifetime / 2 : 30)); do
+    lifetime=$(exchange_anthropic_token) || lifetime=60
+  done
+}
+
+# riffer sends only a static key, and the access token lasts at most twice
+# the identity token's remaining life (about 10 minutes), less than a run can
+# take. So the exchange happens here and is repeated for as long as the agent
+# runs; riffer/rig.rb sends each request with the token in the file at the
+# time.
 anthropic_credentials() {
-  local name
+  local name lifetime
   for name in ANTHROPIC_ORGANIZATION_ID ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID ANTHROPIC_API_KEY; do
     [[ -n ${!name:-} ]] || unset "$name"
   done
@@ -55,16 +95,16 @@ anthropic_credentials() {
       credentials_problem="Federation is configured, but the calling workflow doesn't grant \`id-token: write\`."
       return 1
     }
-    export ANTHROPIC_IDENTITY_TOKEN_FILE=$work/identity-token
-    refresh_identity_token || {
-      credentials_problem="Couldn't fetch a GitHub identity token."
+    export ANTHROPIC_TOKEN_FILE=$work/anthropic-token
+    lifetime=$(exchange_anthropic_token --summarize) || {
+      credentials_problem="Couldn't exchange a GitHub identity token for an Anthropic token; the Console's authentication history for the federation rule says why."
       return 1
     }
-    summarize_identity_claims
-    (while sleep 120; do refresh_identity_token || true; done) >/dev/null 2>&1 &
+    refresh_anthropic_token "$lifetime" >/dev/null 2>&1 &
     trap "kill $! 2>/dev/null || true" EXIT
-    # Any ANTHROPIC_API_KEY, even an empty one, would win over federation.
-    agent_env+=(-u ANTHROPIC_API_KEY)
+    # riffer-rig won't start without an Anthropic key, but rig.rb's client
+    # replaces the one riffer would build from it, so this is never sent.
+    agent_env+=(ANTHROPIC_API_KEY=unused-see-ANTHROPIC_TOKEN_FILE)
     return 0
   fi
 
@@ -115,15 +155,13 @@ write_context() {
   } >"$work/context.md"
 }
 
-# riffer-rig declares the Anthropic SDK version it supports; the newest
-# release may be a major it doesn't.
+# riffer talks to Anthropic without an SDK gem. Any ~/.riffer/rig.rb already
+# there (setup ran the repo's code) is replaced.
 install_riffer() {
-  local sdk
   gem install riffer-rig --no-document --silent
-  sdk=$(ruby -e 'require "riffer/rig"; puts Riffer::Rig::ProviderSetup::TABLE.fetch(:anthropic).sdk.requirement')
-  gem install anthropic --version "$sdk" --no-document --silent
   mkdir -p ~/.riffer
   jq -n --arg catalog "$TOOLING/riffer/models.json" '{catalog_files: [$catalog]}' >~/.riffer/settings.json
+  cp "$TOOLING/riffer/rig.rb" ~/.riffer/rig.rb
 }
 
 run_agent() {
