@@ -35,7 +35,7 @@ summarize_identity_claims() {
   claims=$(jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson
     | {sub, aud, repository_owner, ref, event_name, job_workflow_ref}') || return 0
   summary "Identity token claims:"$'\n\n```json\n'"${claims}"$'\n```'
-  printf 'Identity token claims: %s\n' "$(jq -c . <<<"$claims")"
+  printf 'Identity token claims: %s\n' "$(jq -c . <<<"$claims")" >&2
 }
 
 # Reads the identity token on stdin and prints the RFC 7523 exchange request.
@@ -67,7 +67,7 @@ exchange_anthropic_token() {
   jq -j '.access_token // empty' <<<"$response" >"${ANTHROPIC_TOKEN_FILE}.next"
   [[ -s ${ANTHROPIC_TOKEN_FILE}.next ]] || return 1
   mv "${ANTHROPIC_TOKEN_FILE}.next" "$ANTHROPIC_TOKEN_FILE"
-  jq -r '.expires_in | numbers | floor' <<<"$response" | grep -E '^[0-9]+$' || echo 60
+  jq -r '(.expires_in // 60) | floor' <<<"$response" 2>/dev/null || echo 60
 }
 
 # Re-exchanges when half the current token's life has gone, or after 30
