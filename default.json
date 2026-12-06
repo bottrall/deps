@@ -81,9 +81,19 @@
       "versioning": "exact"
     },
     {
-      "description": "bottrall's @bottrall/* packages are exempt from the minimum release age, so a fresh release reaches every repo in the next run",
-      "matchPackageNames": ["@bottrall/**"],
+      "description": "bottrall's own packages (@bottrall/* and the rubocop-bottrall gem) are exempt from the minimum release age, so a fresh release reaches every repo in the next run",
+      "matchPackageNames": ["@bottrall/**", "rubocop-bottrall"],
       "minimumReleaseAge": null
+    },
+    {
+      "description": "Bundler's cooldown (set in renovate.yml) can't exempt one gem, so Renovate's own lock leaves a fresh rubocop-bottrall out; relock it with the cooldown off. --conservative keeps its dependencies, rubocop included, on the 3-day wait",
+      "matchPackageNames": ["rubocop-bottrall"],
+      "postUpgradeTasks": {
+        "commands": ["bundle lock --update {{{depName}}} --conservative --cooldown 0"],
+        "workingDirTemplate": "{{{packageFileDir}}}",
+        "fileFilters": ["**/Gemfile.lock"],
+        "installTools": { "ruby": {}, "bundler": {} }
+      }
     }
   ]
 }
