@@ -9,8 +9,8 @@
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 9am on monday"],
-    "automerge": false,
-    "addLabels": ["deps-review"],
+    "description": "Merges itself once CI passes; the package managers' cooldown (set in renovate.yml) enforces the 3-day wait",
+    "automerge": true,
     "minimumReleaseAge": null
   },
   "customManagers": [
@@ -58,7 +58,7 @@
       }
     },
     {
-      "description": "Lock file maintenance regenerates Gemfile.lock with the Bundler it already records, so BUNDLED WITH never moves on its own; bump it in the same weekly PR",
+      "description": "Lock file maintenance regenerates Gemfile.lock with the Bundler it already records, so BUNDLED WITH never moves on its own; bump it in the same weekly PR. The cooldown doesn't cover this Bundler self-update, so a Bundler release under 3 days old can still arrive through it",
       "matchManagers": ["bundler"],
       "matchUpdateTypes": ["lockFileMaintenance"],
       "postUpgradeTasks": {
@@ -81,8 +81,8 @@
       "versioning": "exact"
     },
     {
-      "description": "bottrall's own packages (@bottrall/* and the rubocop-bottrall gem) are exempt from the minimum release age, so a fresh release reaches every repo in the next run",
-      "matchPackageNames": ["@bottrall/**", "rubocop-bottrall"],
+      "description": "bottrall's @bottrall/* packages are exempt from the minimum release age, so a fresh release reaches every repo in the next run",
+      "matchPackageNames": ["@bottrall/**"],
       "minimumReleaseAge": null
     }
   ]

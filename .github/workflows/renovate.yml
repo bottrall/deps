@@ -51,3 +51,9 @@ jobs:
           # only bash and curl, so no gem code runs next to the App token.
           # Anything else is refused.
           RENOVATE_ALLOWED_COMMANDS: '["^bundle lock --update [A-Za-z0-9_][A-Za-z0-9_.-]*$", "^bundle update --bundler$", "^bin/fetch-schema$"]'
+          # Renovate can't hold lock file maintenance's indirect updates to the
+          # 3-day wait, so Bundler (cooldown, whole days; needs 4.0.13+ in a
+          # repo's lockfile) and pnpm (minimumReleaseAge, minutes) enforce it in
+          # every command Renovate runs. trust_lockfile stops pnpm failing on young entries already in
+          # a lockfile; new resolutions still honour the age.
+          RENOVATE_CUSTOM_ENV_VARIABLES: '{"BUNDLE_COOLDOWN":"3","pnpm_config_minimum_release_age":"4320","pnpm_config_trust_lockfile":"true"}'
