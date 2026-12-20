@@ -1,0 +1,11 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>bottrall/deps"],
+  "packageRules": [
+    {
+      "description": "deps' workflows hold the App token and mint Anthropic tokens, and every repo runs fix.yml from main, so a person reviews every update here",
+      "matchPackageNames": ["*"],
+      "automerge": false
+    }
+  ]
+}
