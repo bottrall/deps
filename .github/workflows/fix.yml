@@ -115,6 +115,13 @@ jobs:
         if: steps.current.outputs.ok == 'true' && hashFiles('Gemfile.lock') != ''
         with:
           bundler-cache: true
+      # The fixer itself runs on Ruby (riffer-rig), so a repo without Ruby
+      # still needs one: on the runner's system Ruby, riffer wasn't found
+      # (exit 127) in the TypeScript repos.
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        if: steps.current.outputs.ok == 'true' && hashFiles('Gemfile.lock') == ''
+        with:
+          ruby-version: "4.0"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.current.outputs.ok == 'true' && hashFiles('pnpm-lock.yaml') != ''
