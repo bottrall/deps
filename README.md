@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> deps has moved into [bottrall/workshop](https://github.com/bottrall/workshop): the Renovate preset is its `default.json`, and the fixer and runner live in its `upkeep/` folder and `.github/workflows/`. This repo is archived. Extend `github>bottrall/workshop` and call `bottrall/workshop/.github/workflows/fix.yml@main` instead.
+
 # deps
 
 Dependency updates for bottrall's repos that don't need looking after: self-hosted [Renovate](https://docs.renovatebot.com/) opens one grouped PR a week that merges itself when CI passes (plus one for lockfile maintenance, which also merges itself), and when CI is red a [riffer-rig](https://github.com/bottrall/riffer-rig) agent (Claude Haiku 5.5, `xhigh` reasoning) tries to fix it.
